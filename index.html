@@ -436,7 +436,124 @@ gifWave(){
     return false;}};
 }
 });
-const ORDER=['battle','battle','fuzzReveal','split','ripple','wipe','life','drops','blocks','surf','staticStorm','gifSync','gifWave','gifWave'];
+
+const BRIGHT=['bars','plasma','checker','sunset','rings','ticker'].map(sid);
+function brightShow(){return BRIGHT[Math.floor(Math.random()*BRIGHT.length)];}
+function distinct(k){const a=[];while(a.length<k)a.push(pickShow(...a));return a;}
+function cxy(i){const c=layout.cols;return [i%c+.5,((i/c)|0)+.5];}
+const FONT5={A:['.###.','#...#','#...#','#####','#...#','#...#','#...#'],B:['####.','#...#','#...#','####.','#...#','#...#','####.'],D:['####.','#...#','#...#','#...#','#...#','#...#','####.'],E:['#####','#....','#....','####.','#....','#....','#####'],I:['#####','..#..','..#..','..#..','..#..','..#..','#####'],L:['#....','#....','#....','#....','#....','#....','#####'],N:['#...#','##..#','#.#.#','#..##','#...#','#...#','#...#'],O:['.###.','#...#','#...#','#...#','#...#','#...#','.###.'],P:['####.','#...#','#...#','####.','#....','#....','#....'],R:['####.','#...#','#...#','####.','#.#..','#..#.','#...#'],S:['.####','#....','#....','.###.','....#','....#','####.'],T:['#####','..#..','..#..','..#..','..#..','..#..','..#..'],U:['#...#','#...#','#...#','#...#','#...#','#...#','.###.'],Y:['#...#','#...#','.#.#.','..#..','..#..','..#..','..#..'],' ':['.....','.....','.....','.....','.....','.....','.....']};
+const DIG3=['###,#.#,#.#,#.#,###','.#.,##.,.#.,.#.,###','###,..#,###,#..,###','###,..#,###,..#,###','#.#,#.#,###,..#,..#','###,#..,###,..#,###','###,#..,###,#.#,###','###,..#,..#,..#,..#','###,#.#,###,#.#,###','###,#.#,###,..#,###'].map(d=>d.split(','));
+Object.assign(SCN,{
+voronoi(){
+  const {cols,rows}=layout,n=assign.length,k=3+Math.floor(Math.random()*3),sh=distinct(k),edge=Math.random()<.5;
+  const seeds=sh.map(x=>({x:Math.random()*cols,y:Math.random()*rows,vx:(Math.random()-.5)*cols*.25,vy:(Math.random()-.5)*rows*.25,s:x}));
+  let time=0;
+  return {label:'Territories',update(dt){time+=dt;
+    seeds.forEach(q=>{q.x+=q.vx*dt;q.y+=q.vy*dt;if(q.x<0||q.x>cols)q.vx*=-1;if(q.y<0||q.y>rows)q.vy*=-1;});
+    for(let i=0;i<n;i++){const [x,y]=cxy(i);let d1=1e9,d2=1e9,b=0;seeds.forEach((q,j)=>{const d=(q.x-x)**2+(q.y-y)**2;if(d<d1){d2=d1;d1=d;b=j;}else if(d<d2)d2=d;});
+      if(edge&&Math.sqrt(d2)-Math.sqrt(d1)<.7)setCell(i,STAT,false,0);else setCell(i,seeds[b].s,true,0);}
+    if(time>16){winner=seeds[0].s;return true;}return false;}};
+},
+field(){
+  const n=assign.length,k=3+Math.floor(Math.random()*2),sh=distinct(k),a=.2+Math.random()*.3,b=.15+Math.random()*.3;let time=0;
+  return {label:'Plasma field',update(dt){time+=dt;const t=time;
+    for(let i=0;i<n;i++){const [x,y]=cxy(i);const v=Math.sin(x*a+t)+Math.sin(y*b-t*.8)+Math.sin((x+y)*.15+t*.5)+Math.sin(Math.hypot(x-layout.cols/2,y-layout.rows/2)*.4-t*1.3);
+      setCell(i,sh[Math.min(k-1,Math.floor((v+4)/8*k))],true,0);}
+    if(time>16){winner=sh[0];return true;}return false;}};
+},
+cyclic(){
+  const {cols,rows}=layout,n=assign.length,k=4+Math.floor(Math.random()*3),sh=distinct(k);let st=new Uint8Array(n),time=0,acc=0;
+  for(let i=0;i<n;i++)st[i]=Math.floor(Math.random()*k);
+  const paint=()=>{for(let i=0;i<n;i++)setCell(i,sh[st[i]],true,0);};paint();
+  return {label:'Cyclic waves',update(dt){time+=dt;acc+=dt;
+    if(acc>.12){acc=0;const nx=st.slice();
+      for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){const i=r*cols+c,nv=(st[i]+1)%k;
+        if(st[((r+rows-1)%rows)*cols+c]==nv||st[((r+1)%rows)*cols+c]==nv||st[r*cols+(c+cols-1)%cols]==nv||st[r*cols+(c+1)%cols]==nv)nx[i]=nv;}
+      st=nx;paint();}
+    if(time>20){winner=sh[0];return true;}return false;}};
+},
+spiral(){
+  const {cols,rows}=layout,n=assign.length,cx=cols/2,cy=rows/2,turns=.6+Math.random();
+  const order=[...Array(n).keys()].sort((p,q)=>{const k=i=>{const [x,y]=cxy(i),d=Math.hypot(x-cx,y-cy);return d+((Math.atan2(y-cy,x-cx)+Math.PI)/(2*Math.PI))*turns;};return k(p)-k(q);});
+  let time=0,pass=0,S2=pickShow(winner);
+  return {label:'Spiral',update(dt){time+=dt;const f=Math.min(1,time/4.5),m=Math.floor(f*n);
+    for(let j=0;j<m;j++){const i=pass%2?order[n-1-j]:order[j];setCell(i,S2,true,.12);}
+    if(time>5.5){pass++;if(pass>=3){winner=S2;return true;}time=0;S2=pickShow(S2);}return false;}};
+},
+rings(){
+  const {cols,rows}=layout,n=assign.length,k=2+Math.floor(Math.random()*3),sh=distinct(k),metric=Math.floor(Math.random()*3),dir=Math.random()<.5?1:-1,cx=cols/2,cy=rows/2;let time=0;
+  return {label:'Rings',update(dt){time+=dt;
+    for(let i=0;i<n;i++){const [x,y]=cxy(i),dx=Math.abs(x-cx),dy=Math.abs(y-cy),d=metric==0?Math.hypot(dx,dy):metric==1?dx+dy:Math.max(dx,dy);
+      setCell(i,sh[((Math.floor(d*.9-time*1.6*dir)%k)+k)%k],true,0);}
+    if(time>14){winner=sh[0];return true;}return false;}};
+},
+bits(){
+  const {cols}=layout,n=assign.length,k=3,sh=distinct(k);let time=0,form=Math.floor(Math.random()*4);
+  const F=[(c,r,s)=>((c^r)+s)%k,(c,r,s)=>((c&(r+s))==0?0:1),(c,r,s)=>(c*c+r*r+s)%k,(c,r,s)=>(Math.floor(c/2)+Math.floor(r/2)+s)%2?2:((c+r+s)%3==0?0:1)];
+  return {label:'Bit patterns',update(dt){time+=dt;const step=Math.floor(time*2);if(Math.floor((time-dt)/4)!=Math.floor(time/4))form=(form+1)%F.length;
+    for(let i=0;i<n;i++){const c=i%cols,r=(i/cols)|0;setCell(i,sh[F[form](c,r,step)%k],true,.05);}
+    if(time>16){winner=sh[0];return true;}return false;}};
+},
+snake(){
+  const {cols,rows}=layout,n=assign.length,[A,B,C]=distinct(3),L=Math.max(4,Math.floor(n*.12));
+  let body=[[Math.floor(cols/2),Math.floor(rows/2)]],d=[1,0],time=0,acc=0;const trail=new Float32Array(n);
+  for(let i=0;i<n;i++)setCell(i,C,false,Math.random()*.3);
+  return {label:'Snake',update(dt){time+=dt;acc+=dt;
+    for(let i=0;i<n;i++)if(trail[i]>0){trail[i]-=dt;if(trail[i]<=0)setCell(i,C,false,.1);}
+    if(acc>.09){acc=0;if(Math.random()<.25){d=Math.random()<.5?[d[1],-d[0]]:[-d[1],d[0]];}
+      const h=body[0],nh=[(h[0]+d[0]+cols)%cols,(h[1]+d[1]+rows)%rows];body.unshift(nh);
+      if(body.length>L){const tl=body.pop(),ti=tl[1]*cols+tl[0];setCell(ti,STAT,false,0);trail[ti]=.6;}
+      body.forEach((q,j)=>{const i=q[1]*cols+q[0];trail[i]=0;setCell(i,j==0?B:A,j!=0,0);});}
+    if(time>15){winner=A;return true;}return false;}};
+},
+marquee(){
+  const {cols,rows}=layout,n=assign.length,horiz=cols>=rows,W=horiz?cols:rows,H=horiz?rows:cols;
+  if(H<7){return {label:'Marquee',update(){return true;}};}
+  const txt=['STAY TUNED','ON AIR','PLEASE STAND BY'][Math.floor(Math.random()*3)]+'   ';
+  const buf=[];for(const ch of txt){const g=FONT5[ch]||FONT5[' '];for(let x=0;x<5;x++)buf.push(g.map(row=>row[x]=='#'));buf.push([0,0,0,0,0,0,0].map(()=>false));}
+  const A=brightShow(),B=pickShow(A),bgStat=Math.random()<.7,oy=Math.floor((H-7)/2);let time=0;
+  return {label:'Marquee',update(dt){time+=dt;const off=Math.floor(time*7);
+    for(let i=0;i<n;i++){const c=i%cols,r=(i/cols)|0,u=horiz?c:r,v=horiz?r:(cols-1-c);const col=buf[((u+off)%buf.length+buf.length)%buf.length],y=v-oy;
+      const lit=y>=0&&y<7&&col[y];setCell(i,lit?A:(bgStat?STAT:B),true,0);}
+    if(time>(buf.length+W)/7+1){winner=A;return true;}return false;}};
+},
+langton(){
+  const {cols,rows}=layout,n=assign.length,[A,B]=distinct(2),g=new Uint8Array(n);let x=Math.floor(cols/2),y=Math.floor(rows/2),d=0,time=0,acc=0;
+  for(let i=0;i<n;i++)setCell(i,B,true,Math.random()*.3);
+  return {label:'Ant',update(dt){time+=dt;acc+=dt;
+    while(acc>.03){acc-=.03;const i=y*cols+x;d=(d+(g[i]?3:1))%4;g[i]^=1;setCell(i,g[i]?A:B,true,.08);x=(x+[1,0,-1,0][d]+cols)%cols;y=(y+[0,1,0,-1][d]+rows)%rows;}
+    if(time>18){winner=A;return true;}return false;}};
+},
+kaleido(){
+  const {cols,rows}=layout,n=assign.length,pal=distinct(3).concat([STAT]);let time=0,acc=9;
+  return {label:'Kaleidoscope',update(dt){time+=dt;acc+=dt;
+    if(acc>1.2){acc=0;const hc=Math.ceil(cols/2),hr=Math.ceil(rows/2),q=[];for(let i=0;i<hc*hr;i++)q.push(pal[Math.floor(Math.random()*pal.length)]);
+      for(let i=0;i<n;i++){let c=i%cols,r=(i/cols)|0;if(c>=hc)c=cols-1-c;if(r>=hr)r=rows-1-r;const s2=q[r*hc+c];setCell(i,s2,s2!=STAT,Math.random()*.25);}}
+    if(time>12){winner=pal[0];return true;}return false;}};
+},
+cellClock(){
+  const {cols,rows}=layout,n=assign.length,horiz=cols>=15&&rows>=5,vert=!horiz&&cols>=7&&rows>=12;
+  if(!horiz&&!vert)return {label:'Clock',update(){return true;}};
+  const A=brightShow();let time=0;
+  return {label:'Clock',update(dt){time+=dt;const dd=new Date(),hh=String(dd.getHours()).padStart(2,'0'),mm=String(dd.getMinutes()).padStart(2,'0');
+    const lit=new Uint8Array(n);
+    const put=(dg,ox,oy)=>{DIG3[+dg].forEach((row,y)=>[...row].forEach((ch,x)=>{const c=ox+x,r=oy+y;if(ch=='#'&&c>=0&&c<cols&&r>=0&&r<rows)lit[r*cols+c]=1;}));};
+    if(horiz){const ox=Math.floor((cols-15)/2),oy=Math.floor((rows-5)/2);put(hh[0],ox,oy);put(hh[1],ox+4,oy);put(mm[0],ox+8,oy);put(mm[1],ox+12,oy);}
+    else{const ox=Math.floor((cols-7)/2),oy=Math.floor((rows-12)/2);put(hh[0],ox,oy);put(hh[1],ox+4,oy);put(mm[0],ox,oy+7);put(mm[1],ox+4,oy+7);}
+    for(let i=0;i<n;i++)setCell(i,lit[i]?A:STAT,!!lit[i],.1);
+    if(time>9){winner=A;return true;}return false;}};
+},
+matrix(){
+  const {cols,rows}=layout,n=assign.length,[A,B]=distinct(2),heads=[],sp=[],tl=Math.max(3,Math.floor(rows*.3));
+  for(let c=0;c<cols;c++){heads.push(-Math.random()*rows);sp.push(rows*(.25+Math.random()*.5));}
+  let time=0;
+  return {label:'Rain columns',update(dt){time+=dt;
+    for(let c=0;c<cols;c++){heads[c]+=sp[c]*dt;if(heads[c]-tl>rows){heads[c]=-Math.random()*rows*.5;sp[c]=rows*(.25+Math.random()*.5);}}
+    for(let i=0;i<n;i++){const c=i%cols,r=(i/cols)|0,d=heads[c]-r;setCell(i,d>=0&&d<1?STAT:(d>=1&&d<tl?A:B),d>=1&&d<tl||!(d>=0&&d<1),0);}
+    if(time>14){winner=A;return true;}return false;}};
+}
+});
+const ORDER=['battle','battle','fuzzReveal','split','ripple','wipe','life','drops','blocks','surf','staticStorm','gifSync','gifWave','gifWave','voronoi','voronoi','field','cyclic','cyclic','spiral','rings','rings','bits','snake','marquee','langton','kaleido','cellClock','matrix'];
 function nextScene(){
   const pool=MODES[modeI]=='GIFs'?['gifSync','gifWave']:ORDER;
   STAT=Math.random()<.5?NOISE:STATICS[Math.floor(Math.random()*STATICS.length)];
