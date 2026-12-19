@@ -26,7 +26,7 @@ body.hide .bar,body.hide #tv{display:none!important}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="bar" id="top"><span id="title">TV Wall</span><span id="count"></span></div>
+<div class="bar" id="top"><span id="title">TV Wall</span><span id="gattr" style="font-size:12px;color:#777;display:none">Powered by GIPHY</span><span id="count"></span></div>
 <div id="tv">
 <button id="chd">Ch down</button><button id="chu">Ch up</button>
 <label>Volume<input type="range" id="s_vol" min="0" max="1" step="0.01" value="0.5"></label>
@@ -43,6 +43,7 @@ body.hide .bar,body.hide #tv{display:none!important}
 <button id="snd">Sound</button>
 <button id="mic">Mic</button>
 <button id="photos">Photos</button>
+<button id="giphy">GIPHY</button>
 <button id="less">Fewer</button>
 <button id="more">More</button>
 <button id="hide">Hide</button>
@@ -249,6 +250,29 @@ const SPRITES=[
 (R,f,t)=>{R(0,0,16,12,'#0b0b0b');for(let i=0;i<16;i++){const h=1+((Math.sin(i*2.1+f*.8)*Math.sin(i*.5+f*.3))+1)*4.5;R(i,12-h,1,h,`hsl(${i*20},90%,55%)`);}}
 ];
 function spriteCount(){return SPRITES.length+gifs.length;}
+function randSpr(){return gifs.length&&Math.random()<.85?SPRITES.length+Math.floor(Math.random()*gifs.length):Math.floor(Math.random()*SPRITES.length);}
+function lsGet(k){try{return localStorage.getItem(k)||'';}catch(e){return '';}}
+function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+async function giphyLoad(){
+  const b=document.getElementById('giphy');
+  let key=lsGet('giphyKey');
+  if(!key){key=(prompt('GIPHY API key')||'').trim();if(!key)return;lsSet('giphyKey',key);}
+  const q=(prompt('GIF search words (blank for trending)',lsGet('giphyQ')||'pixel art loop')||'').trim();lsSet('giphyQ',q);
+  b.textContent='Loading';
+  try{
+    const u=q?`https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&limit=30&rating=g`:`https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(key)}&limit=30&rating=g`;
+    const r=await fetch(u);
+    if(r.status==401||r.status==403){lsSet('giphyKey','');b.textContent='Bad key';return;}
+    const j=await r.json();
+    gifs.length=0;
+    const urls=(j.data||[]).map(g=>(g.images.fixed_width_small||g.images.fixed_height_small||g.images.downsized||{}).url).filter(Boolean);
+    let done=0;b.textContent='Loading 0/'+urls.length;
+    await Promise.all(urls.map(x=>loadGif(x).then(()=>{done++;b.textContent='Loading '+done+'/'+urls.length;})));
+    b.textContent='GIPHY';document.getElementById('gattr').style.display=gifs.length?'':'none';
+    if(gifs.length){modeI=MODES.indexOf('GIFs');document.getElementById('mode').textContent='GIFs';makeAssign();updateLabel();syncSites();}
+  }catch(e){b.textContent='GIPHY failed';}
+}
+document.getElementById('giphy').onclick=giphyLoad;
 function drawSprite(id,X,Y,w,h,t){
   const f=Math.floor(Math.max(0,t)*8);
   if(id>=SPRITES.length){const g=gifs[id-SPRITES.length];if(!g){ctx.fillStyle='#000';ctx.fillRect(X,Y,w,h);return;}
@@ -388,23 +412,23 @@ staticStorm(){
     return time>15;}};
 },
 gifSync(){
-  const n=assign.length,{cols}=layout,K=spriteCount();let time=0,stage=0;const A=Math.floor(Math.random()*K);
+  const n=assign.length,{cols}=layout,K=spriteCount();let time=0,stage=0;const A=randSpr();
   for(let i=0;i<n;i++)setSprite(i,A,0,Math.random()*.4);
   return {label:'GIF sync',update(dt){time+=dt;
-    if(stage==0&&time>4){stage=1;const off=Math.floor(Math.random()*K);for(let i=0;i<n;i++)setSprite(i,((i%cols)+off)%K,0,.15);}
-    if(stage==1&&time>8){stage=2;for(let i=0;i<n;i++)setSprite(i,Math.floor(Math.random()*K),0,.15);}
-    if(stage==2&&time>12){stage=3;const B=Math.floor(Math.random()*K);for(let i=0;i<n;i++)setSprite(i,B,0,Math.random()*.5);}
+    if(stage==0&&time>4){stage=1;const base=gifs.length?SPRITES.length:0,KK=gifs.length||SPRITES.length,off=Math.floor(Math.random()*KK);for(let i=0;i<n;i++)setSprite(i,base+((i%cols)+off)%KK,0,.15);}
+    if(stage==1&&time>8){stage=2;for(let i=0;i<n;i++)setSprite(i,randSpr(),0,.15);}
+    if(stage==2&&time>12){stage=3;const B=randSpr();for(let i=0;i<n;i++)setSprite(i,B,0,Math.random()*.5);}
     return time>16;}};
 },
 gifWave(){
   const {cols,rows}=layout,n=assign.length,K=spriteCount(),got=new Uint8Array(n);
-  let time=0,start=0,wave=0,spr=Math.floor(Math.random()*K),ox,oy,maxd;
+  let time=0,start=0,wave=0,spr=randSpr(),ox,oy,maxd;
   const origin=()=>{ox=Math.random()*cols;oy=Math.random()*rows;maxd=Math.hypot(Math.max(ox,cols-ox),Math.max(oy,rows-oy))+1;};origin();
   const speed=Math.max(cols,rows)/3+1;
   return {label:'GIF wave',update(dt){
     time+=dt;const r=(time-start)*speed;
     for(let i=0;i<n;i++){if(got[i])continue;const d=Math.hypot(i%cols+.5-ox,((i/cols)|0)+.5-oy);if(d<=r){got[i]=1;setSprite(i,spr,-d*.12,.1);}}
-    if(r>maxd+speed*2.5){wave++;if(wave>=3)return true;got.fill(0);start=time;spr=(spr+1+Math.floor(Math.random()*(K-1)))%K;origin();}
+    if(r>maxd+speed*2.5){wave++;if(wave>=3)return true;got.fill(0);start=time;{let ns;do{ns=randSpr();}while(ns==spr&&K>1);spr=ns;}origin();}
     return false;}};
 }
 });
