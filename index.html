@@ -47,6 +47,10 @@ body.hide .bar,body.hide #tv{display:none!important}
 <button id="less">Fewer</button>
 <button id="more">More</button>
 <button id="hide">Hide</button>
+<button id="full">Full</button>
+<button id="aud">Audio</button>
+<button id="play" style="display:none">Pause</button>
+<button id="rec">Rec</button>
 </div>
 <script>
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
@@ -472,9 +476,9 @@ document.getElementById('chu').onclick=()=>chan(1);
 document.getElementById('chd').onclick=()=>chan(-1);
 
 // sound
-let AC=null,master=null,noiseBuf=null,voice=null,voiceShow=-1,audioEl=null,soundOn=false,lastMajor=-1,audT=0;
+let recDest=null,AC=null,master=null,noiseBuf=null,voice=null,voiceShow=-1,audioEl=null,soundOn=false,lastMajor=-1,audT=0;
 function ensureAC(){
-  if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=tvSet.vol;master.connect(AC.destination);
+  if(!AC){AC=new (window.AudioContext||window.webkitAudioContext)();master=AC.createGain();master.gain.value=tvSet.vol;master.connect(AC.destination);recDest=AC.createMediaStreamDestination();master.connect(recDest);
     noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;}
   if(AC.state==='suspended')AC.resume();
 }
@@ -537,7 +541,8 @@ document.getElementById('snd').onclick=e=>{
 let mctx=null,an=null,fbuf=null;
 function spectrum(cols,t){
   const out=new Array(cols);
-  if(an){an.getByteFrequencyData(fbuf);const L=fbuf.length*0.7;
+  const A2=trackAn&&track&&!track.paused?trackAn:an,B2=A2===trackAn?tbuf:fbuf;
+  if(A2){A2.getByteFrequencyData(B2);const fbuf=B2;const L=fbuf.length*0.7;
     for(let c=0;c<cols;c++){const a=Math.floor(Math.pow(c/cols,1.6)*L),b=Math.max(a+1,Math.floor(Math.pow((c+1)/cols,1.6)*L));let s=0;for(let k=a;k<b;k++)s+=fbuf[k];out[c]=Math.min(1,s/(b-a)/200);}
   }else{
     const beat=Math.pow(1-((t*2)%1),3);
@@ -643,6 +648,52 @@ function mosaicStep(t,dt){
   return true;
 }
 
+// uploaded audio, beat triggers, recording
+let track=null,trackAn=null,tbuf=null,bassHist=[],lastBeat=0,bassLvl=0,trebLvl=0,flashA=0,rec=null,recChunks=[];
+const audIn=document.createElement('input');audIn.type='file';audIn.accept='audio/*';
+audIn.onchange=()=>{
+  const f=audIn.files[0];audIn.value='';if(!f)return;
+  ensureAC();
+  if(track){track.pause();}
+  track=new Audio(URL.createObjectURL(f));track.loop=false;
+  const src=AC.createMediaElementSource(track);
+  trackAn=AC.createAnalyser();trackAn.fftSize=1024;trackAn.smoothingTimeConstant=.6;tbuf=new Uint8Array(trackAn.frequencyBinCount);
+  src.connect(trackAn);trackAn.connect(AC.destination);trackAn.connect(recDest);
+  track.onended=()=>{document.getElementById('play').textContent='Play';if(rec&&rec.state=='recording')stopRec();};
+  track.play().catch(()=>{});
+  const pb=document.getElementById('play');pb.style.display='';pb.textContent='Pause';
+};
+document.getElementById('aud').onclick=()=>audIn.click();
+document.getElementById('play').onclick=e=>{if(!track)return;ensureAC();if(track.paused){track.play();e.target.textContent='Pause';}else{track.pause();e.target.textContent='Play';}};
+function audioReact(t){
+  bassLvl=0;trebLvl=0;
+  if(!trackAn||!track||track.paused)return false;
+  trackAn.getByteFrequencyData(tbuf);
+  let b=0;for(let i=1;i<9;i++)b+=tbuf[i];b/=8;
+  let h=0;for(let i=120;i<320;i++)h+=tbuf[i];h/=200;
+  bassHist.push(b);if(bassHist.length>60)bassHist.shift();
+  const avg=bassHist.reduce((x,y)=>x+y,0)/bassHist.length;
+  bassLvl=b/255;trebLvl=h/255;
+  if(b>avg*1.25&&b>70&&t-lastBeat>.28){lastBeat=t;return true;}
+  return false;
+}
+function startRec(){
+  ensureAC();
+  const ms=new MediaStream([...cv.captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
+  const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(x=>window.MediaRecorder&&MediaRecorder.isTypeSupported(x))||'';
+  rec=new MediaRecorder(ms,type?{mimeType:type,videoBitsPerSecond:8000000}:{});
+  recChunks=[];rec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data);};
+  rec.onstop=()=>{const ty=rec.mimeType||'video/webm';const blob=new Blob(recChunks,{type:ty});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='tv-wall-'+Date.now()+(ty.includes('mp4')?'.mp4':'.webm');document.body.appendChild(a);a.click();a.remove();};
+  rec.start(1000);
+  if(track){track.currentTime=0;track.play();document.getElementById('play').textContent='Pause';}
+  const b=document.getElementById('rec');b.textContent='Stop';b.classList.add('on');
+}
+function stopRec(){if(rec&&rec.state=='recording')rec.stop();const b=document.getElementById('rec');b.textContent='Rec';b.classList.remove('on');}
+document.getElementById('rec').onclick=()=>{if(rec&&rec.state=='recording')stopRec();else startRec();};
+function goFull(){const d=document.documentElement;(d.requestFullscreen||d.webkitRequestFullscreen||function(){}).call(d);document.body.classList.add('hide');}
+document.getElementById('full').onclick=()=>{if(document.fullscreenElement){document.exitFullscreen();}else goFull();};
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement)document.body.classList.remove('hide');setTimeout(()=>{resize();},100);});
+
 function frame(ms){
   const t=ms/1000,dt=Math.min(.1,lastMs?t-lastMs:0);lastMs=t;curT=t;done={};
   if(!layout)build();
@@ -650,7 +701,10 @@ function frame(ms){
   const {cols,rows,cw,ch,ox,oy,sr}=layout,m=MODES[modeI],n=cols*rows;
   if(n==1){drawSingle(t,dt);}
   else{
-    if((m=='Auto'||m=='GIFs')&&scene&&scene.update(dt))nextScene();
+    const beat=audioReact(t);
+    if((m=='Auto'||m=='GIFs')&&scene&&scene.update(dt+(beat?.4:0)))nextScene();
+    if(beat&&m!='Spectrum'){flashA=.3+bassLvl*.3;for(const a of assign)if(Math.random()<.06)a.fuzz=.08;}
+    if(trebLvl>0)for(const a of assign)if(Math.random()<trebLvl*.015)a.fuzz=Math.max(a.fuzz,.05);
     if(m=='Tiles'&&t-lastTile>10){lastTile=t;applyPartition(4);}
     const spec=m=='Spectrum'?spectrum(cols,t):null;
     const mos=m=='Mosaic'?mosaicStep(t,dt):null;
@@ -674,8 +728,10 @@ function frame(ms){
         else if(!a.span)ctx.drawImage(getShow(a.show,false,t),sx,sy,sr.w,sr.h);
         else{const big=getShow(a.show,true,t),bw=big.width/a.gw,bh=big.height/a.gh;ctx.drawImage(big,(c-a.gx)*bw,(r-a.gy)*bh,bw,bh,sx,sy,sr.w,sr.h);}
       }
+      if(flashA>0){ctx.fillStyle='rgba(255,255,255,'+flashA*.5+')';ctx.fillRect(sx,sy,sr.w,sr.h);}
       ctx.drawImage(sprite,x,y,cw,ch);
     }
+    flashA=Math.max(0,flashA-dt*2.5);
   }
   audT+=dt;
   if(audT>.4){audT=0;if(n>1)lastMajor=majority();
