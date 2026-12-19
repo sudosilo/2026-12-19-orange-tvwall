@@ -26,7 +26,7 @@ body.hide .bar,body.hide #tv{display:none!important}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="bar" id="top"><span id="title">TV Wall</span><span id="gattr" style="font-size:12px;color:#777;display:none">Powered by GIPHY</span><span id="count"></span></div>
+<div class="bar" id="top"><span id="title">TV Wall</span><span id="gattr" style="display:none"></span><span id="count"></span></div>
 <div id="tv">
 <button id="chd">Ch down</button><button id="chu">Ch up</button>
 <label>Volume<input type="range" id="s_vol" min="0" max="1" step="0.01" value="0.5"></label>
@@ -43,7 +43,7 @@ body.hide .bar,body.hide #tv{display:none!important}
 <button id="snd">Sound</button>
 <button id="mic">Mic</button>
 <button id="photos">Photos</button>
-<button id="giphy">GIPHY</button>
+<button id="giphy">KLIPY</button>
 <button id="less">Fewer</button>
 <button id="more">More</button>
 <button id="hide">Hide</button>
@@ -231,12 +231,13 @@ function applyPartition(maxS){
 const GIF_URLS=[]; // animated GIFs served with CORS, for example cdn.jsdelivr.net/gh/sudosilo/reponame/cat.gif (with https:// in front)
 const gifs=[];
 async function loadGif(url){
-  if(!('ImageDecoder' in window))return;
+  if(!('ImageDecoder' in window))return loadGifImg(url);
   try{const r=await fetch(url);const dec=new ImageDecoder({data:r.body,type:'image/gif'});await dec.tracks.ready;
     const n=dec.tracks.selectedTrack.frameCount,frames=[],durs=[];
     for(let i=0;i<n;i++){const {image}=await dec.decode({frameIndex:i});frames.push(await createImageBitmap(image));durs.push(Math.max(.02,(image.duration||100000)/1e6));image.close();}
-    gifs.push({frames,durs,total:durs.reduce((a,b)=>a+b,0)});}catch(e){}
+    gifs.push({frames,durs,total:durs.reduce((a,b)=>a+b,0)});}catch(e){await loadGifImg(url);}
 }
+function loadGifImg(url){return new Promise(res=>{const im=new Image();im.crossOrigin='anonymous';im.onload=()=>{document.body.appendChild(Object.assign(im,{style:'position:fixed;left:-9999px;width:1px;height:1px'}));gifs.push({img:im});res();};im.onerror=()=>res();im.src=url;});}
 GIF_URLS.forEach(loadGif);
 const HEART=['.XX.XX.','XXXXXXX','XXXXXXX','.XXXXX.','..XXX..','...X...'];
 const SPRITES=[
@@ -257,29 +258,39 @@ function spriteCount(){return SPRITES.length+gifs.length;}
 function randSpr(){return gifs.length&&Math.random()<.85?SPRITES.length+Math.floor(Math.random()*gifs.length):Math.floor(Math.random()*SPRITES.length);}
 function lsGet(k){try{return localStorage.getItem(k)||'';}catch(e){return '';}}
 function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+function findGif(o,depth){
+  if(!o||depth>6)return '';
+  if(typeof o=='string')return /\.gif(\?|$)/i.test(o)?o:'';
+  for(const k of ['xs','sm','tiny','gif','md','url','file','files','media_formats','images']){if(o[k]){const r=findGif(o[k],depth+1);if(r)return r;}}
+  if(typeof o=='object')for(const k in o){const r=findGif(o[k],depth+1);if(r)return r;}
+  return '';
+}
 async function giphyLoad(){
   const b=document.getElementById('giphy');
-  let key=lsGet('giphyKey');
-  if(!key){key=(prompt('GIPHY API key')||'').trim();if(!key)return;lsSet('giphyKey',key);}
-  const q=(prompt('GIF search words (blank for trending)',lsGet('giphyQ')||'pixel art loop')||'').trim();lsSet('giphyQ',q);
+  let key=lsGet('klipyKey');
+  if(!key){key=(prompt('KLIPY API key')||'').trim();if(!key)return;lsSet('klipyKey',key);}
+  let cid=lsGet('klipyCid');if(!cid){cid=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random());lsSet('klipyCid',cid);}
+  const q=(prompt('GIF search words (blank for trending)',lsGet('klipyQ')||'pixel art')||'').trim();lsSet('klipyQ',q);
   b.textContent='Loading';
   try{
-    const u=q?`https://api.giphy.com/v1/gifs/search?api_key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&limit=30&rating=g`:`https://api.giphy.com/v1/gifs/trending?api_key=${encodeURIComponent(key)}&limit=30&rating=g`;
+    const base='https://api.klipy.com/api/v1/'+encodeURIComponent(key)+'/gifs/';
+    const u=base+(q?'search?q='+encodeURIComponent(q)+'&':'trending?')+'per_page=30&page=1&customer_id='+encodeURIComponent(cid);
     const r=await fetch(u);
-    if(r.status==401||r.status==403){lsSet('giphyKey','');b.textContent='Bad key';return;}
+    if(r.status==401||r.status==403){lsSet('klipyKey','');b.textContent='Bad key';return;}
     const j=await r.json();
-    gifs.length=0;
-    const urls=(j.data||[]).map(g=>(g.images.fixed_width_small||g.images.fixed_height_small||g.images.downsized||{}).url).filter(Boolean);
-    let done=0;b.textContent='Loading 0/'+urls.length;
+    const items=(j.data&&(j.data.data||j.data.items||j.data))||j.results||j.items||[];
+    const urls=(Array.isArray(items)?items:[]).filter(it=>it&&it.type!='ad').map(it=>findGif(it.file||it.files||it,0)).filter(Boolean);
+    if(!urls.length){b.textContent='No GIFs';return;}
+    gifs.length=0;let done=0;b.textContent='Loading 0/'+urls.length;
     await Promise.all(urls.map(x=>loadGif(x).then(()=>{done++;b.textContent='Loading '+done+'/'+urls.length;})));
-    b.textContent='GIPHY';document.getElementById('gattr').style.display=gifs.length?'':'none';
+    b.textContent=gifs.length?'KLIPY':'GIFs blocked';
     if(gifs.length){modeI=MODES.indexOf('GIFs');document.getElementById('mode').textContent='GIFs';makeAssign();updateLabel();syncSites();}
-  }catch(e){b.textContent='GIPHY failed';}
+  }catch(e){b.textContent='KLIPY failed';}
 }
 document.getElementById('giphy').onclick=giphyLoad;
 function drawSprite(id,X,Y,w,h,t){
   const f=Math.floor(Math.max(0,t)*8);
-  if(id>=SPRITES.length){const g=gifs[id-SPRITES.length];if(!g){ctx.fillStyle='#000';ctx.fillRect(X,Y,w,h);return;}
+  if(id>=SPRITES.length){const g=gifs[id-SPRITES.length];if(!g){ctx.fillStyle='#000';ctx.fillRect(X,Y,w,h);return;}if(g.img){ctx.drawImage(g.img,X,Y,w,h);return;}
     let tt=((t%g.total)+g.total)%g.total,k=0;while(k<g.frames.length-1&&tt>g.durs[k]){tt-=g.durs[k];k++;}ctx.drawImage(g.frames[k],X,Y,w,h);return;}
   const u=w/16,v=h/12;
   ctx.save();ctx.beginPath();ctx.rect(X,Y,w,h);ctx.clip();
