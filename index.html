@@ -54,12 +54,15 @@ body.hide .bar,body.hide #tv,body.hide #pal{display:none!important}
 <button id="more">More</button>
 <button id="hide">Hide</button>
 <button id="full">Full</button>
+<button id="sphere">Sphere</button>
 <button id="aud">Audio</button>
 <button id="play" style="display:none">Pause</button>
 <button id="rec">Rec</button>
 </div>
 <script>
-const cv=document.getElementById('c'),ctx=cv.getContext('2d');window.ctxMain=ctx;
+const cv=document.getElementById('c'),mainCtx=cv.getContext('2d');let ctx=mainCtx;window.ctxMain=ctx;
+let sphereOn=false;const TW=1600,TH=512,texC=document.createElement('canvas'),texCtx=texC.getContext('2d');texC.width=TW;texC.height=TH;
+let renderer=null,scene3=null,camera=null,sphereTex=null,glc=null,yaw=0,pitch=.1,dist=3.6;
 let W,H,DPR;
 const STYLES=['CRT Wood','Thin Bezel','Kiosk'];
 const MODES=['Auto','Paint','GIFs','Mixed','Wall','Tiles','Checker','Stripes','Spectrum','Sites','Mosaic'];
@@ -69,7 +72,12 @@ const WALL='#eceae4';
 // Hosted clips: put a URL here keyed by channel name (bars, plasma, noise, bounce, waves, stars, ticker, clock, rings, checker, rain, pong, leader, sunset, tunnel, liss) and that clip loops when the channel is heard.
 const SOUND_URLS={};
 
-function resize(){DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);ctx.setTransform(DPR,0,0,DPR,0,0);layout=null;}
+function resize(){
+  if(sphereOn){W=TW;H=TH;DPR=1;ctx=texCtx;ctx.setTransform(1,0,0,1,0,0);}
+  else{DPR=Math.min(2,window.devicePixelRatio||1);W=innerWidth;H=innerHeight;cv.width=Math.round(W*DPR);cv.height=Math.round(H*DPR);ctx=mainCtx;ctx.setTransform(DPR,0,0,DPR,0,0);}
+  window.ctxMain=ctx;layout=null;
+  if(renderer){renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}
+}
 addEventListener('resize',resize);resize();
 
 function rnd(n){let x=Math.sin(n*12.9898+seed*0.001)*43758.5453;return x-Math.floor(x);}
@@ -95,6 +103,7 @@ function build(){
   let cw=(W-pad*2)/cols,ch=cw/a;
   if(ch*rows>H-pad*2){ch=(H-pad*2)/rows;cw=ch*a;}
   layout={cols,rows,cw,ch,ox:(W-cw*cols)/2,oy:(H-ch*rows)/2};
+  if(sphereOn)layout={cols,rows,cw:W/cols,ch:H/rows,ox:0,oy:0};
   layout.sr=screenRect(cw,ch);
   const n=cols*rows;
   if(n==1&&prevCount!=1){tvSet.ch=lastMajor>=0?lastMajor:0;}
@@ -801,7 +810,7 @@ function filterStr(){return `brightness(${tvSet.bri}) contrast(${tvSet.con}) sat
 function siteFilter(){if(sitePool[0])sitePool[0].wrap.style.filter=(layout&&layout.cols*layout.rows==1&&MODES[modeI]=='Sites')?filterStr():'';}
 function syncSites(){
   siteCells=new Set();
-  if(!layout||MODES[modeI]!='Sites'){sitePool.forEach(p=>p.wrap.style.display='none');return;}
+  if(!layout||sphereOn||MODES[modeI]!='Sites'){sitePool.forEach(p=>p.wrap.style.display='none');return;}
   const {cols,rows,cw,ch,ox,oy,sr}=layout,n=cols*rows,k=Math.min(MAXSITES,n),single=n==1;
   while(sitePool.length<k){
     const wrap=document.createElement('div');wrap.className='site';
@@ -892,7 +901,7 @@ function audioReact(t){
 }
 function startRec(){
   ensureAC();
-  const ms=new MediaStream([...cv.captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
+  const ms=new MediaStream([...((sphereOn&&glc)?glc:cv).captureStream(30).getVideoTracks(),...recDest.stream.getAudioTracks()]);
   const type=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(x=>window.MediaRecorder&&MediaRecorder.isTypeSupported(x))||'';
   rec=new MediaRecorder(ms,type?{mimeType:type,videoBitsPerSecond:8000000}:{});
   recChunks=[];rec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data);};
@@ -909,7 +918,7 @@ document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement
 
 // paint mode
 let brush={k:'show',v:sid('sunset')},brushSpan=true,brushSize=0,palItems=[],palT=0;
-function isPaint(){return MODES[modeI]=='Paint'&&layout&&layout.cols*layout.rows>1;}
+function isPaint(){return !sphereOn&&MODES[modeI]=='Paint'&&layout&&layout.cols*layout.rows>1;}
 function showPal(){document.getElementById('pal').style.display=isPaint()?'flex':'none';if(isPaint()&&!palItems.length)buildPal();}
 function buildPal(){
   const pal=document.getElementById('pal');palItems.forEach(p=>p.cv.remove());palItems=[];
@@ -945,10 +954,52 @@ document.getElementById('pspan').classList.add('on');
 document.getElementById('psize').onclick=e=>{brushSize=(brushSize+1)%3;e.target.textContent=['Small','Medium','Large'][brushSize];};
 document.getElementById('pfill').onclick=()=>{if(!layout)return;for(let i=0;i<assign.length;i++)applyBrush(i);};
 
+// sphere view: the same wall wrapped on a venue style LED sphere (157 wide by 112 tall)
+const SPH_CUT=1-2*112/157,SPH_THETA=Math.acos(SPH_CUT);
+function loadThree(cb){
+  if(window.THREE)return cb();
+  const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+  sc.onload=cb;sc.onerror=()=>{document.getElementById('sphere').textContent='Sphere failed';};document.head.appendChild(sc);
+}
+function initThree(){
+  glc=document.createElement('canvas');glc.style.cssText='position:fixed;inset:0;width:100%;height:100%;display:none;touch-action:none';
+  cv.after(glc);
+  renderer=new THREE.WebGLRenderer({canvas:glc,antialias:true});renderer.setPixelRatio(Math.min(2,window.devicePixelRatio||1));renderer.setSize(innerWidth,innerHeight);
+  scene3=new THREE.Scene();scene3.background=new THREE.Color('#dde6ee');
+  camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.01,200);if(innerWidth<innerHeight)dist=5.2;
+  sphereTex=new THREE.CanvasTexture(texC);sphereTex.anisotropy=4;
+  const sph=new THREE.Mesh(new THREE.SphereGeometry(1,160,80,0,Math.PI*2,0,SPH_THETA),new THREE.MeshBasicMaterial({map:sphereTex}));
+  scene3.add(sph);
+  const ground=new THREE.Mesh(new THREE.CircleGeometry(30,96),new THREE.MeshBasicMaterial({color:'#c9c7c0'}));ground.rotation.x=-Math.PI/2;ground.position.y=SPH_CUT-.001;scene3.add(ground);
+  const plaza=new THREE.Mesh(new THREE.RingGeometry(Math.sin(SPH_THETA),Math.sin(SPH_THETA)*1.35,96),new THREE.MeshBasicMaterial({color:'#a9a79f'}));plaza.rotation.x=-Math.PI/2;plaza.position.y=SPH_CUT;scene3.add(plaza);
+  const gp=new Map();let p0=0,d0=dist,tap=0,dxy=null;
+  const pd=()=>{const v=[...gp.values()];return Math.hypot(v[0][0]-v[1][0],v[0][1]-v[1][1]);};
+  glc.addEventListener('pointerdown',e=>{gp.set(e.pointerId,[e.clientX,e.clientY]);dxy=[e.clientX,e.clientY];if(gp.size==2){p0=pd();d0=dist;}});
+  glc.addEventListener('pointermove',e=>{if(!gp.has(e.pointerId))return;const o=gp.get(e.pointerId);gp.set(e.pointerId,[e.clientX,e.clientY]);
+    if(gp.size==2&&p0){dist=Math.max(1.5,Math.min(12,d0*p0/pd()));}
+    else if(gp.size==1){yaw-=(e.clientX-o[0])*.006;pitch+=(e.clientY-o[1])*.006;}});
+  const upg=e=>{const was=gp.size;gp.delete(e.pointerId);if(gp.size<2)p0=0;
+    if(was==1&&dxy&&Math.hypot(e.clientX-dxy[0],e.clientY-dxy[1])<10){const now=performance.now();if(now-tap<320){document.body.classList.toggle('hide');tap=0;}else tap=now;}};
+  glc.addEventListener('pointerup',upg);glc.addEventListener('pointercancel',upg);
+  glc.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(1.5,Math.min(12,dist*Math.exp(e.deltaY*.001)));},{passive:false});
+}
+function updateCam(){
+  const minP=Math.asin(Math.max(-1,Math.min(1,(SPH_CUT+.03)/dist)));
+  pitch=Math.max(minP,Math.min(1.45,pitch));
+  camera.position.set(dist*Math.cos(pitch)*Math.sin(yaw),dist*Math.sin(pitch),dist*Math.cos(pitch)*Math.cos(yaw));
+  camera.lookAt(0,0,0);
+}
+document.getElementById('sphere').onclick=e=>{
+  const b=e.target;
+  if(sphereOn){sphereOn=false;b.classList.remove('on');if(glc)glc.style.display='none';cv.style.display='block';resize();return;}
+  b.textContent='Loading';
+  loadThree(()=>{if(!window.THREE)return;if(!renderer)initThree();sphereOn=true;b.textContent='Sphere';b.classList.add('on');glc.style.display='block';cv.style.display='none';resize();});
+};
+
 function frame(ms){
   const t=ms/1000,dt=Math.min(.1,lastMs?t-lastMs:0);lastMs=t;curT=t;done={};
   if(!layout)build();
-  ctx.fillStyle=WALL;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle=sphereOn?'#050505':WALL;ctx.fillRect(0,0,W,H);
   const {cols,rows,cw,ch,ox,oy,sr}=layout,m=MODES[modeI],n=cols*rows;
   if(n==1){drawSingle(t,dt);}
   else{
@@ -984,6 +1035,7 @@ function frame(ms){
     }
     flashA=Math.max(0,flashA-dt*2.5);
   }
+  if(sphereOn&&renderer){sphereTex.needsUpdate=true;updateCam();renderer.render(scene3,camera);}
   if(isPaint()){palT+=dt;if(palT>.25){palT=0;drawPal(t);}}
   if(!isPaint()&&document.getElementById('pal').style.display=='flex')showPal();
   audT+=dt;
